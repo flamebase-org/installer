@@ -11,6 +11,8 @@ MODE=""
 VERSION="latest"
 PREFIX="$DEFAULT_PREFIX"
 ASSUME_YES=0
+UNINSTALL=0
+PURGE=0
 
 log_info() {
     printf "\033[32m[INFO]\033[0m %s\n" "$*"
@@ -83,6 +85,14 @@ parse_flags() {
                 ASSUME_YES=1
                 shift 1
                 ;;
+            --uninstall)
+                UNINSTALL=1
+                shift 1
+                ;;
+            --purge)
+                PURGE=1
+                shift 1
+                ;;
             --help|-h)
                 print_help
                 exit 0
@@ -106,6 +116,8 @@ Options:
   --version <tag>            Release version to install (default: latest)
   --prefix <path>            Binary destination directory (default: /usr/local/bin)
   --yes, -y                  Non-interactive mode accepting all defaults
+  --uninstall                Stop services and remove Flamebase binaries (preserves config & data)
+  --purge                    With --uninstall, also remove config, data, and system user
   --help, -h                 Display this help message
 EOF
 }
@@ -254,6 +266,13 @@ EOF
             log_info "Started service ${bin}.service"
         done
     fi
+
+    $SUDO tee "${PREFIX}/flamebase-uninstall" >/dev/null <<EOF
+#!/bin/sh
+set -eu
+exec sh -c 'curl -fsSL "https://raw.githubusercontent.com/flamebase-org/installer/main/install.sh" | sh -s -- --uninstall "\$@"' _ "\$@"
+EOF
+    $SUDO chmod 755 "${PREFIX}/flamebase-uninstall"
 }
 
 install_docker_mode() {
@@ -321,10 +340,67 @@ print_summary() {
     fi
 }
 
+uninstall_flamebase() {
+    if [ $PURGE -eq 1 ] && [ $ASSUME_YES -eq 0 ]; then
+        printf "This will permanently delete Flamebase config (%s), data (%s / Docker volumes), and system user. Continue? [y/N]: " "$DEFAULT_CONFIG_DIR" "$DEFAULT_DATA_DIR"
+        read -r confirm </dev/tty || confirm="n"
+        case "$confirm" in
+            y|Y|yes|YES) ;;
+            *)
+                log_info "Purge cancelled."
+                exit 0
+                ;;
+        esac
+    fi
+
+    if [ "$MODE" = "docker" ] || { [ -z "$MODE" ] && [ -f "./flamebase/docker-compose.yml" ]; }; then
+        log_info "Uninstalling Flamebase Docker deployment..."
+        if [ $PURGE -eq 1 ]; then
+            docker compose -f ./flamebase/docker-compose.yml down -v || true
+            rm -rf ./flamebase
+            log_info "Removed Docker containers, volumes, and ./flamebase directory."
+        else
+            docker compose -f ./flamebase/docker-compose.yml down || true
+            log_info "Stopped Docker containers (volumes and ./flamebase preserved). Use --purge to remove data."
+        fi
+        return
+    fi
+
+    log_info "Uninstalling Flamebase binaries and services..."
+    ALL_BINS="flamebase-console flamebase-auth flamebase-flamestore flamebase-storage flamebase-functions"
+
+    if command -v systemctl >/dev/null 2>&1; then
+        for bin in $ALL_BINS; do
+            $SUDO systemctl disable --now "${bin}.service" >/dev/null 2>&1 || true
+            $SUDO rm -f "/etc/systemd/system/${bin}.service"
+        done
+        $SUDO systemctl daemon-reload || true
+    fi
+
+    for bin in $ALL_BINS flamebase-uninstall; do
+        $SUDO rm -f "${PREFIX}/${bin}"
+    done
+
+    if [ $PURGE -eq 1 ]; then
+        $SUDO rm -rf "$DEFAULT_CONFIG_DIR" "$DEFAULT_DATA_DIR"
+        if id -u flamebase >/dev/null 2>&1; then
+            $SUDO userdel flamebase >/dev/null 2>&1 || true
+        fi
+        log_info "Flamebase uninstalled and all config, data, and system user removed."
+    else
+        log_info "Flamebase binaries and services removed. Config ($DEFAULT_CONFIG_DIR) and data ($DEFAULT_DATA_DIR) preserved."
+        log_info "Re-run with --uninstall --purge to remove all config and data."
+    fi
+}
+
 main() {
     detect_system
     parse_flags "$@"
     check_root
+    if [ $UNINSTALL -eq 1 ]; then
+        uninstall_flamebase
+        exit 0
+    fi
     prompt_interactive
     if [ "$MODE" = "docker" ]; then
         install_docker_mode
