@@ -310,7 +310,11 @@ print_summary() {
                 if [ "$MODE" = "docker" ]; then
                     docker compose -f ./flamebase/docker-compose.yml exec console flamebase-console admin create admin
                 else
-                    ${PREFIX}/flamebase-console admin create admin
+                    if command -v sudo >/dev/null 2>&1; then
+                        sudo -u flamebase "${PREFIX}/flamebase-console" admin create admin
+                    else
+                        su -s /bin/sh flamebase -c "${PREFIX}/flamebase-console admin create admin"
+                    fi
                 fi
                 ;;
         esac
