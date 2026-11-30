@@ -1,6 +1,6 @@
 services:
   console:
-    image: ghcr.io/flamebase/flamebase-console:latest
+    image: ghcr.io/flamebaze/flamebase-console:latest
     container_name: flamebase-console
     restart: unless-stopped
     ports:
@@ -15,7 +15,7 @@ services:
 
   auth:
     profiles: ["auth"]
-    image: ghcr.io/flamebase/flamebase-auth:latest
+    image: ghcr.io/flamebaze/flamebase-auth:latest
     container_name: flamebase-auth
     restart: unless-stopped
     ports:
@@ -29,7 +29,7 @@ services:
 
   flamestore:
     profiles: ["flamestore"]
-    image: ghcr.io/flamebase/flamebase-flamestore:latest
+    image: ghcr.io/flamebaze/flamebase-flamestore:latest
     container_name: flamebase-flamestore
     restart: unless-stopped
     ports:
@@ -43,7 +43,7 @@ services:
 
   storage:
     profiles: ["storage"]
-    image: ghcr.io/flamebase/flamebase-storage:latest
+    image: ghcr.io/flamebaze/flamebase-storage:latest
     container_name: flamebase-storage
     restart: unless-stopped
     ports:
@@ -57,7 +57,7 @@ services:
 
   functions:
     profiles: ["functions"]
-    image: ghcr.io/flamebase/flamebase-functions:latest
+    image: ghcr.io/flamebaze/flamebase-functions:latest
     container_name: flamebase-functions
     restart: unless-stopped
     ports:

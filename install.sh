@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="flamebase-org/flamebase"
+REPO="flamebaze/flamebaze"
 DEFAULT_PREFIX="/usr/local/bin"
 DEFAULT_CONFIG_DIR="/etc/flamebase"
 DEFAULT_DATA_DIR="/var/lib/flamebase"
@@ -270,7 +270,7 @@ EOF
     $SUDO tee "${PREFIX}/flamebase-uninstall" >/dev/null <<EOF
 #!/bin/sh
 set -eu
-exec sh -c 'curl -fsSL "https://raw.githubusercontent.com/flamebase-org/installer/main/install.sh" | sh -s -- --uninstall "\$@"' _ "\$@"
+exec sh -c 'curl -fsSL "https://raw.githubusercontent.com/flamebaze/installer/main/install.sh" | sh -s -- --uninstall "\$@"' _ "\$@"
 EOF
     $SUDO chmod 755 "${PREFIX}/flamebase-uninstall"
 }
@@ -296,7 +296,7 @@ FLAMEBASE_STORAGE_PORT=9199
 FLAMEBASE_FUNCTIONS_PORT=5001
 EOF
 
-    curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/installer/docker-compose.yml" -o "${TARGET_DIR}/docker-compose.yml"
+    curl -fsSL "https://raw.githubusercontent.com/flamebaze/installer/main/docker-compose.yml" -o "${TARGET_DIR}/docker-compose.yml"
     
     log_info "Launching Docker Compose containers..."
     (cd "$TARGET_DIR" && docker compose up -d)
