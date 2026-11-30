@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="flamebase/flamebase"
+REPO="flamebase-org/flamebase"
 DEFAULT_PREFIX="/usr/local/bin"
 DEFAULT_CONFIG_DIR="/etc/flamebase"
 DEFAULT_DATA_DIR="/var/lib/flamebase"
