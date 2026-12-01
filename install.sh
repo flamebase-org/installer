@@ -266,13 +266,6 @@ EOF
             log_info "Started service ${bin}.service"
         done
     fi
-
-    $SUDO tee "${PREFIX}/flamebase-uninstall" >/dev/null <<EOF
-#!/bin/sh
-set -eu
-exec sh -c 'curl -fsSL "https://raw.githubusercontent.com/flamebaze/installer/main/install.sh" | sh -s -- --uninstall "\$@"' _ "\$@"
-EOF
-    $SUDO chmod 755 "${PREFIX}/flamebase-uninstall"
 }
 
 install_cli() {
