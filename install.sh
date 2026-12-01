@@ -275,6 +275,249 @@ EOF
     $SUDO chmod 755 "${PREFIX}/flamebase-uninstall"
 }
 
+install_cli() {
+    $SUDO mkdir -p "$PREFIX" "$DEFAULT_CONFIG_DIR"
+
+    DOCKER_ABS_DIR=""
+    if [ "$MODE" = "docker" ] && [ -d "./flamebase" ]; then
+        DOCKER_ABS_DIR="$(cd ./flamebase && pwd)"
+    fi
+
+    $SUDO tee "${DEFAULT_CONFIG_DIR}/install.env" >/dev/null <<EOF
+INSTALL_MODE="${MODE}"
+PREFIX="${PREFIX}"
+CONFIG_DIR="${DEFAULT_CONFIG_DIR}"
+DATA_DIR="${DEFAULT_DATA_DIR}"
+DOCKER_DIR="${DOCKER_ABS_DIR}"
+SERVICES="${SERVICES}"
+EOF
+
+    $SUDO tee "${PREFIX}/flamebaze" >/dev/null <<'CLI_EOF'
+#!/bin/sh
+set -eu
+
+CONFIG_DIR="${FLAMEBAZE_CONFIG_DIR:-/etc/flamebase}"
+META_FILE="${CONFIG_DIR}/install.env"
+
+if [ ! -f "$META_FILE" ]; then
+    echo "Error: Flamebaze installation metadata not found at $META_FILE" >&2
+    exit 1
+fi
+
+# shellcheck disable=SC1090
+. "$META_FILE"
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    SUDO="sudo"
+fi
+
+print_ports() {
+    echo ""
+    echo "  Services & Ports:"
+    echo "    • console     http://localhost:4000/_console/  (:4000)"
+    echo "    • auth        http://localhost:9099            (:9099)"
+    echo "    • flamestore  http://localhost:8080            (:8080)"
+    echo "    • storage     http://localhost:9199            (:9199)"
+    echo "    • functions   http://localhost:5001            (:5001)"
+    echo ""
+}
+
+print_help() {
+    cat <<EOF
+Flamebaze Unified CLI
+
+Usage:
+  flamebaze <command> [args...]
+
+Service Control:
+  start   [all|<service>]     Start all or a specific service
+  stop    [all|<service>]     Stop all or a specific service
+  restart [all|<service>]     Restart all or a specific service
+  status  [all|<service>]     Show status of all or a specific service
+  logs    <service> [-f]      Show logs for a service (-f to follow)
+
+Admin Management:
+  admin create <username> [--role <role>]   Create an administrator account
+  admin list                                List all administrators
+  admin reset-password <username>           Reset an administrator's password
+
+Maintenance:
+  uninstall [--purge] [--yes]               Uninstall Flamebaze
+  help                                      Show this help message
+
+Services: console, auth, flamestore, storage, functions
+EOF
+}
+
+validate_service() {
+    case "$1" in
+        console|auth|flamestore|storage|functions) ;;
+        *)
+            echo "Error: Unknown service '$1'. Valid services: console, auth, flamestore, storage, functions" >&2
+            exit 1
+            ;;
+    esac
+}
+
+installed_services() {
+    echo "console $(echo "$SERVICES" | tr ',' ' ')"
+}
+
+control_systemd() {
+    action="$1"
+    target="${2:-all}"
+
+    if [ "$target" = "all" ]; then
+        for svc in $(installed_services); do
+            unit="flamebase-${svc}.service"
+            if [ -f "/etc/systemd/system/${unit}" ]; then
+                if [ "$action" = "status" ]; then
+                    $SUDO systemctl --no-pager status "$unit" || true
+                else
+                    $SUDO systemctl "$action" "$unit"
+                    echo "  ✓ ${action}: ${unit}"
+                fi
+            fi
+        done
+    else
+        validate_service "$target"
+        unit="flamebase-${target}.service"
+        if [ ! -f "/etc/systemd/system/${unit}" ]; then
+            echo "Error: Service '${target}' is not installed (${unit} not found)." >&2
+            exit 1
+        fi
+        if [ "$action" = "status" ]; then
+            $SUDO systemctl --no-pager status "$unit" || true
+        else
+            $SUDO systemctl "$action" "$unit"
+            echo "  ✓ ${action}: ${unit}"
+        fi
+    fi
+}
+
+control_docker() {
+    action="$1"
+    target="${2:-all}"
+    compose_file="${DOCKER_DIR}/docker-compose.yml"
+
+    if [ ! -f "$compose_file" ]; then
+        echo "Error: Docker Compose file not found at $compose_file" >&2
+        exit 1
+    fi
+
+    if [ "$target" = "all" ]; then
+        if [ "$action" = "status" ]; then
+            docker compose -f "$compose_file" ps
+        else
+            docker compose -f "$compose_file" "$action"
+        fi
+    else
+        validate_service "$target"
+        if [ "$action" = "status" ]; then
+            docker compose -f "$compose_file" ps "$target"
+        else
+            docker compose -f "$compose_file" "$action" "$target"
+        fi
+    fi
+}
+
+cmd_service() {
+    action="$1"
+    target="${2:-all}"
+
+    if [ "$INSTALL_MODE" = "docker" ]; then
+        control_docker "$action" "$target"
+    else
+        control_systemd "$action" "$target"
+    fi
+
+    if [ "$action" = "start" ] || [ "$action" = "restart" ] || [ "$action" = "status" ]; then
+        print_ports
+    fi
+}
+
+cmd_logs() {
+    if [ $# -lt 1 ]; then
+        echo "Usage: flamebaze logs <service> [-f]" >&2
+        exit 1
+    fi
+    svc="$1"
+    shift
+    validate_service "$svc"
+
+    follow=""
+    for arg in "$@"; do
+        case "$arg" in
+            -f|--follow) follow="-f" ;;
+        esac
+    done
+
+    if [ "$INSTALL_MODE" = "docker" ]; then
+        docker compose -f "${DOCKER_DIR}/docker-compose.yml" logs --tail 100 $follow "$svc"
+    else
+        $SUDO journalctl -u "flamebase-${svc}.service" -n 100 $follow
+    fi
+}
+
+cmd_admin() {
+    if [ $# -lt 1 ]; then
+        echo "Usage: flamebaze admin <create|list|reset-password> [args...]" >&2
+        exit 1
+    fi
+
+    if [ "$INSTALL_MODE" = "docker" ]; then
+        docker compose -f "${DOCKER_DIR}/docker-compose.yml" exec console flamebase-console admin "$@"
+    else
+        if [ "$(id -un)" = "flamebase" ]; then
+            "${PREFIX}/flamebase-console" --config "${CONFIG_DIR}/config.toml" admin "$@"
+        elif command -v sudo >/dev/null 2>&1; then
+            sudo -u flamebase "${PREFIX}/flamebase-console" --config "${CONFIG_DIR}/config.toml" admin "$@"
+        else
+            su -s /bin/sh flamebase -c "\"${PREFIX}/flamebase-console\" --config \"${CONFIG_DIR}/config.toml\" admin $*"
+        fi
+    fi
+}
+
+cmd_uninstall() {
+    exec sh -c 'curl -fsSL "https://raw.githubusercontent.com/flamebaze/installer/main/install.sh" | sh -s -- --uninstall "$@"' _ "$@"
+}
+
+if [ $# -lt 1 ]; then
+    print_help
+    exit 0
+fi
+
+SUBCMD="$1"
+shift
+
+case "$SUBCMD" in
+    start|stop|restart|status)
+        cmd_service "$SUBCMD" "${1:-all}"
+        ;;
+    logs)
+        cmd_logs "$@"
+        ;;
+    admin)
+        cmd_admin "$@"
+        ;;
+    uninstall)
+        cmd_uninstall "$@"
+        ;;
+    help|-h|--help)
+        print_help
+        ;;
+    *)
+        echo "Error: Unknown command '$SUBCMD'" >&2
+        print_help
+        exit 1
+        ;;
+esac
+CLI_EOF
+    $SUDO chmod 755 "${PREFIX}/flamebaze"
+    log_info "Installed unified CLI at ${PREFIX}/flamebaze"
+}
+
 install_docker_mode() {
     log_info "Installing Flamebase in Docker Compose mode..."
 
@@ -309,16 +552,20 @@ print_summary() {
     log_info " Console URL: http://localhost:4000/_console/"
     log_info "============================================================"
     printf "\n"
+    log_info "Services & Ports:"
+    printf "  • console     http://localhost:4000/_console/  (:4000)\n"
+    printf "  • auth        http://localhost:9099            (:9099)\n"
+    printf "  • flamestore  http://localhost:8080            (:8080)\n"
+    printf "  • storage     http://localhost:9199            (:9199)\n"
+    printf "  • functions   http://localhost:5001            (:5001)\n"
+    printf "\n"
+    log_info "Manage services with: flamebaze <start|stop|restart|status|logs> [all|<service>]"
+    printf "\n"
     log_warn "IMPORTANT: Zero default credentials exist."
     log_warn "Create your initial administrator account now:"
     printf "\n"
 
-    if [ "$MODE" = "docker" ]; then
-        CMD="docker compose -f ./flamebase/docker-compose.yml exec console flamebase-console admin create admin"
-    else
-        CMD="${PREFIX}/flamebase-console admin create admin"
-    fi
-
+    CMD="flamebaze admin create admin"
     printf "  Command: %s\n\n" "$CMD"
 
     if [ $ASSUME_YES -eq 0 ] && [ -t 0 ]; then
@@ -326,15 +573,7 @@ print_summary() {
         read -r answer </dev/tty || answer="n"
         case "$answer" in
             y|Y|yes|YES)
-                if [ "$MODE" = "docker" ]; then
-                    docker compose -f ./flamebase/docker-compose.yml exec console flamebase-console admin create admin
-                else
-                    if command -v sudo >/dev/null 2>&1; then
-                        sudo -u flamebase "${PREFIX}/flamebase-console" admin create admin
-                    else
-                        su -s /bin/sh flamebase -c "${PREFIX}/flamebase-console admin create admin"
-                    fi
-                fi
+                "${PREFIX}/flamebaze" admin create admin
                 ;;
         esac
     fi
@@ -358,9 +597,11 @@ uninstall_flamebase() {
         if [ $PURGE -eq 1 ]; then
             docker compose -f ./flamebase/docker-compose.yml down -v || true
             rm -rf ./flamebase
+            $SUDO rm -f "${PREFIX}/flamebaze" "${DEFAULT_CONFIG_DIR}/install.env"
             log_info "Removed Docker containers, volumes, and ./flamebase directory."
         else
             docker compose -f ./flamebase/docker-compose.yml down || true
+            $SUDO rm -f "${PREFIX}/flamebaze"
             log_info "Stopped Docker containers (volumes and ./flamebase preserved). Use --purge to remove data."
         fi
         return
@@ -377,7 +618,7 @@ uninstall_flamebase() {
         $SUDO systemctl daemon-reload || true
     fi
 
-    for bin in $ALL_BINS flamebase-uninstall; do
+    for bin in $ALL_BINS flamebase-uninstall flamebaze; do
         $SUDO rm -f "${PREFIX}/${bin}"
     done
 
@@ -407,6 +648,7 @@ main() {
     else
         install_binary_mode
     fi
+    install_cli
     print_summary
 }
 

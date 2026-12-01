@@ -26,22 +26,42 @@ curl -fsSL https://raw.githubusercontent.com/flamebaze/installer/main/install.sh
   --yes
 ```
 
+### Managing Services & Admins (`flamebaze` CLI)
+
+After installation (in either `binary` or `docker` mode), use the unified `flamebaze` CLI to manage services, view logs, and create admin accounts:
+
+```bash
+# Start, stop, restart, or check status (all services or a specific one)
+flamebaze start
+flamebaze stop storage
+flamebaze restart flamestore
+flamebaze status
+flamebaze logs functions -f
+
+# Manage administrator accounts
+flamebaze admin create admin
+flamebaze admin list
+flamebaze admin reset-password admin
+```
+
+Available service names: `console` (`:4000`), `auth` (`:9099`), `flamestore` (`:8080`), `storage` (`:9199`), `functions` (`:5001`).
+
 ### Uninstall
 
 Remove binaries and stop/disable systemd services (or Docker containers) while **preserving configuration and data**:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/flamebaze/installer/main/install.sh | sh -s -- --uninstall
+flamebaze uninstall
 ```
 
-Or, if installed in binary mode, run:
+Or via curl:
 
 ```bash
-flamebase-uninstall
+curl -fsSL https://raw.githubusercontent.com/flamebaze/installer/main/install.sh | sh -s -- --uninstall
 ```
 
 To **completely remove** all config (`/etc/flamebase`), data (`/var/lib/flamebase` or Docker volumes), and the `flamebase` system user:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/flamebaze/installer/main/install.sh | sh -s -- --uninstall --purge
+flamebaze uninstall --purge
 ```
